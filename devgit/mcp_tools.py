@@ -431,6 +431,12 @@ def _align_targets(targets: Optional[List[Dict[str, str]]]) -> Optional[List[Dic
 
 
 @tool("read")
+def project_preview(path: str = "", name: str = "") -> str:
+    """Inspect a folder inside the active or saved workspace before creating and pushing a GitHub project."""
+    return _result(_get(router.serve_git_project_preview, path=path or None, name=name or None))
+
+
+@tool("read")
 def align_dependency_preview(package: str, constraint: str,
                              targets: Optional[List[Dict[str, str]]] = None) -> str:
     """Dry run: which pubspec.yaml files align_dependency would change to set `package` to `constraint`
@@ -741,6 +747,34 @@ def create_pr(repo: str, head: str, base: str, title: str, body: str = "", draft
     needs GITHUB_TOKEN in the server environment. Use pr_preview for the title and body."""
     return _result(_post(router.handle_git_pr_create, repoPath=str(resolve_repo(repo)), head=head, base=base,
                          title=title, body=body, draft=draft, push=push, **_token()))
+
+
+@tool("full", remote=True)
+def create_project(path: str, name: str, owner: str = "", private: bool = True, description: str = "",
+                   homepage: str = "", default_branch: str = "main", topics: Optional[List[str]] = None,
+                   create_readme: bool = False, create_gitignore: bool = False,
+                   gitignore_template: str = "", license_template: str = "",
+                   commit_message: str = "chore: initial commit", push: bool = True,
+                   dry_run: bool = True) -> str:
+    """Initialize a new or existing folder with Git, create the repository on GitHub, commit, and push.
+    Needs GITHUB_TOKEN in the server environment with repo creation & push permissions. Always call with
+    dry_run=true first and show the user the plan; dry_run=false is refused until dry_run=true succeeded."""
+    key = _dry_run_key("create_project", path, name, owner, private, default_branch, push)
+    if dry_run:
+        res = _post(router.handle_git_project_create, path=path, name=name, owner=owner, private=private,
+                    description=description, homepage=homepage, defaultBranch=default_branch, topics=topics,
+                    createReadme=create_readme, createGitignore=create_gitignore,
+                    gitignoreTemplate=gitignore_template, licenseTemplate=license_template,
+                    commitMessage=commit_message, push=push, dryRun=True, **_token())
+        out = _result(res)
+        _remember_dry_run(key)
+        return out
+    _require_dry_run(key, "create_project(..., dry_run=True)")
+    return _result(_post(router.handle_git_project_create, path=path, name=name, owner=owner, private=private,
+                         description=description, homepage=homepage, defaultBranch=default_branch, topics=topics,
+                         createReadme=create_readme, createGitignore=create_gitignore,
+                         gitignoreTemplate=gitignore_template, licenseTemplate=license_template,
+                         commitMessage=commit_message, push=push, dryRun=False, **_token()))
 
 
 @tool("full")

@@ -189,6 +189,11 @@ from devgit.modules.checks import (
     handle_git_checks_run,
 )
 
+from devgit.modules.project_init import (
+    serve_git_project_preview,
+    handle_git_project_create,
+)
+
 
 def serve_saved_workspaces() -> dict:
     return {"success": True, "workspaces": list_workspaces()}
