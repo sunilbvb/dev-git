@@ -18,6 +18,8 @@ How an AI agent uses DevGit to do **Git handling only** (branches, sync, status,
 
 ## 2. Connecting
 
+**Prefer the MCP server.** If the `devgit` MCP tools are available (`list_repos`, `create_branch`, ...), use them instead of HTTP: same handlers, same rules, no server or token needed. See the README's "MCP Server" section. The rest of this section and §3 describe direct HTTP use.
+
 - Server: `http://localhost:8086` (default; `./start.sh --port N` changes it). Only `localhost` Host/Origin headers are accepted.
 - Auth: every `/api/*` call needs the session token, as header `X-DevGit-Token: <token>` (or `?token=` query).
 - The token is random per server start and is printed in the terminal (`Session Token:` / dashboard URL `?token=...`). **An agent cannot discover it.** Ask the user for it, or have the user start the server with a fixed token:
@@ -54,6 +56,17 @@ Every repo operation takes `repoPath`, an **absolute path of a repo discovered i
 | `/api/git/graph` | `repoPath`, `limit` | Topological commit DAG graph and branch references |
 | `/api/git/doctor` | `repoPath` | Health audit (stale branches, unpushed tags, large files) |
 | `/api/git/tags` (POST) | `repoPath` | Tag list (note: POST) |
+| `/api/git/pr/preview` | `repoPath`, `head`, `base` | Suggested PR title/body from `base..head` commits, origin owner/repo, push state |
+| `/api/git/reflog` | `repoPath`, `ref`, `limit` | Reflog entries plus recently deleted branches with their last hash |
+| `/api/git/rebase/plan` | `repoPath`, `base` | Branch commits since the merge-base, oldest first; `pushed` flag |
+| `/api/git/tracked-files` | `repoPath`, `query` | Tracked files (`git ls-files`, filtered) |
+| `/api/git/file-history` | `repoPath`, `file`, `limit` | Commits touching a file (follows renames) |
+| `/api/git/blame` | `repoPath`, `file`, `rev` | Line-by-line blame |
+| `/api/git/search` | `q`, `repoPath` (optional), `regex`, `ignoreCase`, `pathGlob` | `git grep` across repos, grouped by repo |
+| `/api/git/submodules` | `repoPath` | Submodule list with state (`ok`, `uninitialized`, `modified`, `conflict`) |
+| `/api/git/autofetch/status` | — | Auto-fetch settings, last run, per-repo ahead/behind and `newlyBehind` |
+| `/api/git/policy` | — | Branch policy config and current violations |
+| `/api/git/deps` | `package`, `onlyMismatched` | `pubspec.yaml` dependency constraints across repos and Melos packages |
 
 ### Write (POST, JSON body)
 
@@ -69,13 +82,31 @@ Every repo operation takes `repoPath`, an **absolute path of a repo discovered i
 | `/api/git/branch/delete` | `repoPath`, `branchName`, `force` | Delete branch. **Needs user approval.** |
 | `/api/git/branch/finish` | `repoPath`, `branchName`, `baseBranch`, `deleteBranch` | Merge into base and push. **Needs user approval.** |
 | `/api/git/conflict/resolve` | `repoPath`, `file`, `strategy`, `content` | Resolve conflict with ours, theirs, or custom content |
-| `/api/git/conflict/abort` | `repoPath` | Abort ongoing merge or rebase |
+| `/api/git/conflict/abort` | `repoPath` | Abort the active merge, rebase, cherry-pick or revert |
+| `/api/git/conflict/continue` | `repoPath` | Continue it once every conflict is resolved and staged |
 | `/api/git/doctor/fix` | `repoPath`, `action`, `item` | Run automated fixes (delete stale branch, prune remote) |
 | `/api/git/commit` | `repoPath`, `message`, `stageAll` | **Needs user approval.** |
 | `/api/git/push` | `repoPath`, `force` | **Needs user approval.** |
 | `/api/git/stash/create` | `repoPath`, `message`, `includeUntracked` | Stash |
 | `/api/git/stash/apply\|pop\|drop` | `repoPath`, `stashRef` | Stash ops |
 | `/api/git/tag/create` | `repoPath`, `tagName`, `message`, `pushToRemote` | **Needs user approval.** |
+| `/api/git/pr/create` | `repoPath`, `head`, `base`, `title`, `body`, `draft`, `push`, `githubToken` | Push branch and open a GitHub PR (github.com remotes only). **Needs user approval.** |
+| `/api/git/changelog/preview` | `repoPath`, `fromRef`, `toRef`, `version` | Grouped conventional-commit Markdown |
+| `/api/git/changelog/write` | same + `file` | Prepend section to `CHANGELOG.md` (no commit) |
+| `/api/git/reflog/restore` | `repoPath`, `hash`, `mode` (`branch`\|`reset`), `name` | New branch at hash, or `reset --keep` after saving a `devgit-backup/...` branch. **Needs user approval for `reset`.** |
+| `/api/git/cherry-pick` | `repoPath`, `hashes`, `targetBranch` | Cherry-pick with `-x`; stops on conflict (`conflict: true`) |
+| `/api/git/revert` | `repoPath`, `hash` | Revert (`-m 1` for merges); stops on conflict |
+| `/api/git/rebase/apply` | `repoPath`, `base`, `steps` | Non-interactive rebase plan (pick/fixup/squash/reword/drop, reorder). Saves a backup branch. **Needs user approval.** |
+| `/api/git/rebase/squash` | `repoPath`, `base`, `message` | Squash the whole branch into one commit. Saves a backup branch. **Needs user approval.** |
+| `/api/git/submodules/update` | `repoPath`, `init`, `recursive`, `remote`, `path` | `git submodule update` |
+| `/api/git/submodules/sync` | `repoPath`, `recursive` | `git submodule sync` |
+| `/api/git/autofetch/config` | `enabled`, `intervalMinutes`, `githubToken` | Turn background fetch on/off (token kept in memory only) |
+| `/api/git/autofetch/run` | `githubToken` | Fetch all repos now (background) |
+| `/api/git/policy/save` | `mode` (`off`\|`warn`\|`block`), `branchPattern`, `protectedBranches`, `blockDirectCommits` | Save branch policy (`~/.devgit/policy.json`) |
+| `/api/git/policy/check` | `name`, `branchPattern` (optional) | Test a branch name against the policy |
+| `/api/git/deps/align` | `package`, `constraint`, `targets`, `dryRun` | Rewrite that constraint in each `pubspec.yaml` (no commit, no `pub get`) |
+| `/api/git/checks/detect` | `repoPaths` | Analyze/test/lint commands DevGit would run per repo |
+| `/api/git/checks/run` | `repoPaths`, `kinds`, `stopOnFailure` | Run them as a job; poll `/api/job?id=` |
 
 `/api/git/branch/action` `action` values: `pull`, `push`, `fetch`, `checkout`, `rename` (`newBranch`, `remote`), `merge`, `merge-current-into-this`, `merge-this-into-current`, `rebase`.
 
@@ -131,6 +162,7 @@ DevGit must not depend on scripts in the workspace (the TYRIOS `smart_git.sh` is
 - Pre-checks every repo first (clean tree, base exists). If any fails, **nothing is changed**.
 - If the branch already exists somewhere it returns `alreadyExists`, `existingRepos`, `missingRepos` and changes nothing; re-send with `skipExisting: true` to create it only in the missing repos (ask the user first).
 - Then per repo: checkout base, `pull --ff-only`, `checkout -b <branch>`. Stops at the first failure and says which repos already changed.
+- `"carryChanges": true` (UI: *Carry uncommitted changes to the new branch*) lets dirty repos pass the pre-check: they are listed in `carriedRepos`, stashed (`-u`, labelled `devgit-carry <branch> <time>`) before any branch is created, and popped by that label onto the new branch. If the run stops partway, every stash is restored on the repo's current branch. A pop that conflicts keeps the stash and lists the repo in `conflictRepos` (`success: false`, `changed: true`). Other stashes are never touched.
 - **Always run `dryRun: true` first.** `/api/git/branch/create-scoped` only exists in the `devgit/` package (`python3 -m devgit`); the old `backend/` server would match `/api/git/branch/create` by prefix and create one unscoped branch from HEAD.
 
 ---
@@ -178,6 +210,6 @@ Default for anything not listed: **stop and tell the user.**
 
 ## 9. Improvements worth making to the tool
 
-- Add a way for agents to get the token (e.g. `--print-token`, or a token file with `0600` permissions).
+- Add a way for HTTP agents to get the token (e.g. `--print-token`, or a token file with `0600` permissions). MCP clients don't need one: `./mcp.sh` calls the handlers in-process.
 - Add a base-branch option to `branch/create` so it can branch from `main` in one call.
 - Consolidate `backend/` and `devgit/`: two diverged copies exist, and `start.sh` runs the older `backend/` one.

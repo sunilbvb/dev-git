@@ -8,6 +8,7 @@ from urllib.parse import urlparse, parse_qs
 
 from devgit.core.git import get_workspace_root, discover_git_repos, run_git, git_repo_status, validate_ref
 from devgit.core.jobs import create_job, append_job_log, complete_job
+from devgit.modules.policy import enforce_commit_policy
 
 logger = logging.getLogger("devgit.commits")
 
@@ -231,6 +232,7 @@ def serve_git_conflicts(path_str: str) -> Dict[str, Any]:
     return {"success": True, "conflicts": conflicts, "repo": str(target)}
 
 
+@enforce_commit_policy
 def handle_git_commit_async(data: dict) -> Dict[str, Any]:
     repo_path = str(data.get("repoPath") or "").strip()
     message = str(data.get("message") or "").strip()
@@ -352,29 +354,6 @@ def handle_git_push(data: dict) -> Dict[str, Any]:
 
     threading.Thread(target=_push, daemon=True).start()
     return {"success": True, "jobId": job_id}
-
-
-def handle_git_conflict_resolve(data: dict) -> Dict[str, Any]:
-    repo_path = str(data.get("repoPath") or "").strip()
-    file_path = str(data.get("file") or "").strip()
-    strategy = str(data.get("strategy") or "ours").strip()  # ours | theirs
-
-    if not repo_path or not file_path:
-        return {"success": False, "error": "Missing repoPath or file"}
-
-    workspace_root = get_workspace_root()
-    repos = discover_git_repos(workspace_root)
-    target = Path(repo_path).resolve()
-    if target not in repos:
-        return {"success": False, "error": "Unknown repoPath"}
-
-    flag = "--ours" if strategy == "ours" else "--theirs"
-    code, out, err = run_git(target, ["checkout", flag, "--", file_path])
-    if code != 0:
-        return {"success": False, "error": err or f"Failed to checkout {strategy} version"}
-
-    run_git(target, ["add", "--", file_path])
-    return {"success": True, "message": f"Conflict resolved using '{strategy}' for {file_path}"}
 
 
 def handle_git_contributors(data: dict) -> Dict[str, Any]:

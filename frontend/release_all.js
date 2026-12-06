@@ -41,7 +41,8 @@
                 field('notes', 'Release notes', el('textarea', { id: id('notes'), rows: 5, className: 'ui-input', placeholder: 'Release notes (tag message and GitHub release body for each app)' })),
                 field('pkg', 'GitHub release note for repos with no tag of their own ({tags} = tag list)', el('input', { id: id('pkg'), type: 'text', className: 'ui-input', value: 'Release for {tags}.' })),
                 el('label', { style: 'display:flex;gap:8px;align-items:center;font-size:12px;' }, [el('input', { id: id('gh'), type: 'checkbox', checked: true }), 'Create GitHub releases (needs gh CLI logged in)']),
-                el('label', { style: 'display:flex;gap:8px;align-items:center;font-size:12px;' }, [el('input', { id: id('back'), type: 'checkbox', checked: true }), 'After release, merge main back into develop'])
+                el('label', { style: 'display:flex;gap:8px;align-items:center;font-size:12px;' }, [el('input', { id: id('back'), type: 'checkbox', checked: true }), 'After release, merge main back into develop']),
+                el('label', { style: 'display:flex;gap:8px;align-items:center;font-size:12px;' }, [el('input', { id: id('checks'), type: 'checkbox' }), 'Run analyze & tests first (release is cancelled if any fail)'])
             );
         }
         kids.push(log);
@@ -103,6 +104,14 @@
                     githubReleases: g('gh').checked,
                     backMerge: g('back').checked
                 };
+                if (g('checks').checked) {
+                    if (typeof window.devgitRunChecksGate !== 'function') { showToast('Check runner is not loaded; release cancelled.', 'error'); return; }
+                    runBtn.disabled = true;
+                    const passed = await window.devgitRunChecksGate(repoPaths);
+                    runBtn.disabled = false;
+                    if (!passed) { showToast('Checks failed — release cancelled. See the Run Checks panel.', 'error'); return; }
+                    devgitCloseModal('devgitChecksModal');
+                }
             }
             runBtn.disabled = true;
             log.style.display = 'block';

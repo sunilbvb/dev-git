@@ -31,6 +31,7 @@ def serve_git_conflicts_list(path_str: str) -> Dict[str, Any]:
     is_merging = (target / ".git" / "MERGE_HEAD").exists()
     is_rebasing = (target / ".git" / "rebase-merge").exists() or (target / ".git" / "rebase-apply").exists()
     is_cherry_picking = (target / ".git" / "CHERRY_PICK_HEAD").exists()
+    is_reverting = (target / ".git" / "REVERT_HEAD").exists()
 
     operation = "none"
     if is_merging:
@@ -39,6 +40,8 @@ def serve_git_conflicts_list(path_str: str) -> Dict[str, Any]:
         operation = "rebase"
     elif is_cherry_picking:
         operation = "cherry-pick"
+    elif is_reverting:
+        operation = "revert"
 
     return {
         "success": True,
@@ -185,4 +188,62 @@ def handle_git_conflict_abort(data: dict) -> Dict[str, Any]:
             return {"success": False, "error": err or out or "Failed to abort cherry-pick"}
         return {"success": True, "message": "Cherry-pick successfully aborted."}
 
+    if (target / ".git" / "REVERT_HEAD").exists():
+        code, out, err = run_git(target, ["revert", "--abort"])
+        if code != 0:
+            return {"success": False, "error": err or out or "Failed to abort revert"}
+        return {"success": True, "message": "Revert successfully aborted."}
+
     return {"success": False, "error": "No merge or rebase in progress to abort."}
+
+
+def _git_path_exists(target: Path, name: str) -> bool:
+    """Check a file under the git dir; works in linked worktrees too."""
+    code, out, _ = run_git(target, ["rev-parse", "--git-path", name])
+    if code != 0 or not out:
+        return False
+    p = Path(out)
+    return (p if p.is_absolute() else target / p).exists()
+
+
+def handle_git_conflict_continue(data: dict) -> Dict[str, Any]:
+    """Continue the active merge, rebase, cherry-pick or revert once all conflicts are resolved."""
+    repo_path = str(data.get("repoPath") or "").strip()
+
+    if not repo_path:
+        return {"success": False, "error": "Missing repoPath"}
+
+    workspace_root = get_workspace_root()
+    repos = discover_git_repos(workspace_root)
+    target = Path(repo_path).resolve()
+    if target not in repos:
+        return {"success": False, "error": "Unknown repoPath"}
+
+    if _git_path_exists(target, "rebase-merge") or _git_path_exists(target, "rebase-apply"):
+        operation = "rebase"
+    elif _git_path_exists(target, "MERGE_HEAD"):
+        operation = "merge"
+    elif _git_path_exists(target, "CHERRY_PICK_HEAD"):
+        operation = "cherry-pick"
+    elif _git_path_exists(target, "REVERT_HEAD"):
+        operation = "revert"
+    else:
+        return {"success": False, "error": "No merge, rebase, cherry-pick or revert in progress."}
+
+    code, unmerged, _ = run_git(target, ["diff", "--name-only", "--diff-filter=U"])
+    if code == 0 and unmerged.strip():
+        files = [f for f in unmerged.splitlines() if f.strip()]
+        return {"success": False, "error": f"Resolve and stage all conflicted files first ({len(files)} left).", "files": files}
+
+    # core.editor=true accepts git's prepared commit message without opening an editor.
+    if operation == "merge":
+        args = ["-c", "core.editor=true", "commit", "--no-edit"]
+    else:
+        args = ["-c", "core.editor=true", operation, "--continue"]
+    code, out, err = run_git(target, args, timeout=60)
+    if code != 0:
+        if _git_path_exists(target, "rebase-merge") or _git_path_exists(target, "rebase-apply") or \
+                _git_path_exists(target, "CHERRY_PICK_HEAD") or _git_path_exists(target, "REVERT_HEAD"):
+            return {"success": False, "error": err or out or f"{operation} stopped again", "operation": operation, "inProgress": True}
+        return {"success": False, "error": err or out or f"Failed to continue {operation}", "operation": operation}
+    return {"success": True, "message": f"{operation.capitalize()} continued successfully.", "operation": operation}

@@ -27,8 +27,12 @@ classifiers = [
     "Topic :: Software Development :: Version Control :: Git"
 ]
 
+[project.optional-dependencies]
+mcp = ["mcp>=1.10,<2; python_version >= '3.10'"]
+
 [project.scripts]
 devgit = "devgit.server:main"
+devgit-mcp = "devgit.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

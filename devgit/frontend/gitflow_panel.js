@@ -487,6 +487,9 @@ function updateGitflowModalOutputs(forceAutoSelect = false) {
     } else {
         if (useMelosContainer) useMelosContainer.style.display = 'none';
     }
+    // Carrying changes only matters for the multi-repo create; a plain checkout -b keeps them anyway.
+    const carryContainer = document.getElementById('gitflowCarryChangesContainer');
+    if (carryContainer) carryContainer.style.display = useMelos ? 'flex' : 'none';
 
     // Toggle Melos notice and previews
     const melosNotice = document.getElementById('gitflowMelosNotice');
@@ -618,6 +621,8 @@ function initGitflowModalListeners() {
 
             const useMelosCb = document.getElementById('gitflowUseMelos');
             const useMelos = useMelosCb ? useMelosCb.checked : false;
+            const carryCb = document.getElementById('gitflowCarryChanges');
+            const carryChanges = useMelos && carryCb ? carryCb.checked : false;
 
             const makeCall = (skipExisting = false) => {
                 submitBtn.disabled = true;
@@ -633,6 +638,7 @@ function initGitflowModalListeners() {
                         checkout: wantsCheckout,
                         useMelos: useMelos,
                         skipExisting: skipExisting,
+                        carryChanges: carryChanges,
                         githubToken: localStorage.getItem('devgit_github_token_v1') || ''
                     })
                 })
@@ -662,7 +668,10 @@ function initGitflowModalListeners() {
                         return;
                     }
                     
-                    const toastMsg = wantsCheckout ? `Successfully created and checked out ${name}` : `Successfully created branch ${name}`;
+                    let toastMsg = wantsCheckout ? `Successfully created and checked out ${name}` : `Successfully created branch ${name}`;
+                    if (data.carriedRepos && data.carriedRepos.length) {
+                        toastMsg += ` — carried changes in ${data.carriedRepos.join(', ')}`;
+                    }
                     showGitflowToast("Branch created", toastMsg);
                     closeGitflowBranchModal();
                     selectGitflowRepo(_selectedGitflowRepo);

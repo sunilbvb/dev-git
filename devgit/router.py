@@ -52,6 +52,7 @@ from devgit.modules.conflicts import (
     serve_git_conflict_file,
     handle_git_conflict_resolve,
     handle_git_conflict_abort,
+    handle_git_conflict_continue,
 )
 
 from devgit.modules.graph import (
@@ -123,8 +124,69 @@ from devgit.modules.commits import (
     handle_git_fetch,
     handle_git_pull,
     handle_git_push,
-    handle_git_conflict_resolve,
     handle_git_contributors,
+)
+
+from devgit.modules.pull_requests import (
+    serve_git_pr_preview,
+    handle_git_pr_create,
+)
+
+from devgit.modules.changelog import (
+    handle_git_changelog_preview,
+    handle_git_changelog_write,
+)
+
+from devgit.modules.reflog import (
+    serve_git_reflog,
+    handle_git_reflog_restore,
+)
+
+from devgit.modules.commit_ops import (
+    handle_git_cherry_pick,
+    handle_git_revert,
+)
+
+from devgit.modules.rebase import (
+    serve_git_rebase_plan,
+    handle_git_rebase_apply,
+    handle_git_rebase_squash,
+)
+
+from devgit.modules.file_history import (
+    serve_git_tracked_files,
+    serve_git_file_history,
+    serve_git_blame,
+)
+
+from devgit.modules.code_search import serve_git_search
+
+from devgit.modules.submodules import (
+    serve_git_submodules,
+    handle_git_submodules_update,
+    handle_git_submodules_sync,
+)
+
+from devgit.modules.autofetch import (
+    serve_git_autofetch_status,
+    handle_git_autofetch_config,
+    handle_git_autofetch_run,
+)
+
+from devgit.modules.policy import (
+    serve_git_policy,
+    handle_git_policy_save,
+    handle_git_policy_check,
+)
+
+from devgit.modules.dependencies import (
+    serve_git_deps,
+    handle_git_deps_align,
+)
+
+from devgit.modules.checks import (
+    handle_git_checks_detect,
+    handle_git_checks_run,
 )
 
 

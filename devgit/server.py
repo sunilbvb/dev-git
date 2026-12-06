@@ -303,6 +303,8 @@ class GitHandler(http.server.SimpleHTTPRequestHandler):
                 _write_json(self, router.serve_git_changes(self.path))
             elif self.path.startswith("/api/git/branch/ci-status"):
                 _write_json(self, router.serve_git_branch_ci_status(self.path))
+            elif self.path.startswith("/api/git/conflicts/file"):
+                _write_json(self, router.serve_git_conflict_file(self.path))
             elif self.path.startswith("/api/git/conflicts"):
                 _write_json(self, router.serve_git_conflicts(self.path))
             elif self.path.startswith("/api/git/stashes"):
@@ -315,12 +317,32 @@ class GitHandler(http.server.SimpleHTTPRequestHandler):
                 _write_json(self, router.serve_git_worktrees(self.path))
             elif self.path.startswith("/api/git/files"):
                 _write_json(self, router.serve_git_status_files(self.path))
-            elif self.path.startswith("/api/git/conflicts/file"):
-                _write_json(self, router.serve_git_conflict_file(self.path))
             elif self.path.startswith("/api/git/graph"):
                 _write_json(self, router.serve_git_graph(self.path))
             elif self.path.startswith("/api/git/doctor"):
                 _write_json(self, router.serve_git_doctor(self.path))
+            elif self.path.startswith("/api/git/pr/preview"):
+                _write_json(self, router.serve_git_pr_preview(self.path))
+            elif self.path.startswith("/api/git/reflog"):
+                _write_json(self, router.serve_git_reflog(self.path))
+            elif self.path.startswith("/api/git/rebase/plan"):
+                _write_json(self, router.serve_git_rebase_plan(self.path))
+            elif self.path.startswith("/api/git/tracked-files"):
+                _write_json(self, router.serve_git_tracked_files(self.path))
+            elif self.path.startswith("/api/git/file-history"):
+                _write_json(self, router.serve_git_file_history(self.path))
+            elif self.path.startswith("/api/git/blame"):
+                _write_json(self, router.serve_git_blame(self.path))
+            elif self.path.startswith("/api/git/search"):
+                _write_json(self, router.serve_git_search(self.path))
+            elif self.path.startswith("/api/git/submodules"):
+                _write_json(self, router.serve_git_submodules(self.path))
+            elif self.path.startswith("/api/git/autofetch/status"):
+                _write_json(self, router.serve_git_autofetch_status(self.path))
+            elif self.path.startswith("/api/git/policy"):
+                _write_json(self, router.serve_git_policy(self.path))
+            elif self.path.startswith("/api/git/deps"):
+                _write_json(self, router.serve_git_deps(self.path))
             else:
                 _serve_api_not_found(self)
         else:
@@ -372,6 +394,8 @@ class GitHandler(http.server.SimpleHTTPRequestHandler):
                 _write_json(self, router.handle_git_stash_drop(payload))
             elif self.path.startswith("/api/git/stash/pop"):
                 _write_json(self, router.handle_git_stash_pop(payload))
+            elif self.path.startswith("/api/git/conflict/continue"):
+                _write_json(self, router.handle_git_conflict_continue(payload))
             elif self.path.startswith("/api/git/conflict/abort"):
                 _write_json(self, router.handle_git_conflict_abort(payload))
             elif self.path.startswith("/api/git/conflict/resolve"):
@@ -424,6 +448,40 @@ class GitHandler(http.server.SimpleHTTPRequestHandler):
                 _write_json(self, router.handle_git_worktree_remove(payload))
             elif self.path.startswith("/api/git/worktree/prune"):
                 _write_json(self, router.handle_git_worktree_prune(payload))
+            elif self.path.startswith("/api/git/pr/create"):
+                _write_json(self, router.handle_git_pr_create(payload))
+            elif self.path.startswith("/api/git/changelog/preview"):
+                _write_json(self, router.handle_git_changelog_preview(payload))
+            elif self.path.startswith("/api/git/changelog/write"):
+                _write_json(self, router.handle_git_changelog_write(payload))
+            elif self.path.startswith("/api/git/reflog/restore"):
+                _write_json(self, router.handle_git_reflog_restore(payload))
+            elif self.path.startswith("/api/git/cherry-pick"):
+                _write_json(self, router.handle_git_cherry_pick(payload))
+            elif self.path.startswith("/api/git/revert"):
+                _write_json(self, router.handle_git_revert(payload))
+            elif self.path.startswith("/api/git/rebase/apply"):
+                _write_json(self, router.handle_git_rebase_apply(payload))
+            elif self.path.startswith("/api/git/rebase/squash"):
+                _write_json(self, router.handle_git_rebase_squash(payload))
+            elif self.path.startswith("/api/git/submodules/update"):
+                _write_json(self, router.handle_git_submodules_update(payload))
+            elif self.path.startswith("/api/git/submodules/sync"):
+                _write_json(self, router.handle_git_submodules_sync(payload))
+            elif self.path.startswith("/api/git/autofetch/config"):
+                _write_json(self, router.handle_git_autofetch_config(payload))
+            elif self.path.startswith("/api/git/autofetch/run"):
+                _write_json(self, router.handle_git_autofetch_run(payload))
+            elif self.path.startswith("/api/git/policy/save"):
+                _write_json(self, router.handle_git_policy_save(payload))
+            elif self.path.startswith("/api/git/policy/check"):
+                _write_json(self, router.handle_git_policy_check(payload))
+            elif self.path.startswith("/api/git/deps/align"):
+                _write_json(self, router.handle_git_deps_align(payload))
+            elif self.path.startswith("/api/git/checks/detect"):
+                _write_json(self, router.handle_git_checks_detect(payload))
+            elif self.path.startswith("/api/git/checks/run"):
+                _write_json(self, router.handle_git_checks_run(payload))
             else:
                 _serve_api_not_found(self)
         else:

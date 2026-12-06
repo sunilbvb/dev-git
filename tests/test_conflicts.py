@@ -13,7 +13,8 @@ from devgit.modules.conflicts import (
     serve_git_conflicts_list,
     serve_git_conflict_file,
     handle_git_conflict_resolve,
-    handle_git_conflict_abort
+    handle_git_conflict_abort,
+    handle_git_conflict_continue,
 )
 
 
@@ -106,6 +107,38 @@ class TestGitConflicts(unittest.TestCase):
         res = handle_git_conflict_abort({"repoPath": str(self.repo)})
         self.assertTrue(res["success"], res)
         self.assertFalse((self.repo / ".git" / "MERGE_HEAD").exists())
+
+    def test_continue_refuses_while_conflicts_remain(self):
+        self._trigger_conflict()
+        res = handle_git_conflict_continue({"repoPath": str(self.repo)})
+        self.assertFalse(res["success"])
+        self.assertIn("file.txt", res["files"])
+
+    def test_continue_merge_after_resolving(self):
+        self._trigger_conflict()
+        (self.repo / "file.txt").write_text("resolved\n")
+        git(self.repo, "add", "file.txt")
+        res = handle_git_conflict_continue({"repoPath": str(self.repo)})
+        self.assertTrue(res["success"], res)
+        self.assertEqual(res["operation"], "merge")
+        self.assertFalse((self.repo / ".git" / "MERGE_HEAD").exists())
+        parents = git(self.repo, "rev-list", "--parents", "-n", "1", "HEAD").stdout.split()
+        self.assertEqual(len(parents), 3)
+
+    def test_continue_cherry_pick_after_resolving(self):
+        feature_head = git(self.repo, "rev-parse", "feature").stdout.strip()
+        git(self.repo, "cherry-pick", feature_head)
+        self.assertTrue((self.repo / ".git" / "CHERRY_PICK_HEAD").exists())
+        (self.repo / "file.txt").write_text("picked\n")
+        git(self.repo, "add", "file.txt")
+        res = handle_git_conflict_continue({"repoPath": str(self.repo)})
+        self.assertTrue(res["success"], res)
+        self.assertEqual(res["operation"], "cherry-pick")
+        self.assertEqual(git(self.repo, "log", "-1", "--format=%s").stdout.strip(), "feature change")
+
+    def test_continue_without_operation(self):
+        res = handle_git_conflict_continue({"repoPath": str(self.repo)})
+        self.assertFalse(res["success"])
 
 
 if __name__ == "__main__":

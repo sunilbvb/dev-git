@@ -1,6 +1,7 @@
 import json
 import logging
 import subprocess
+import time
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 
@@ -11,6 +12,7 @@ from devgit.core.git import (
     validate_ref,
     get_enhanced_env,
 )
+from devgit.modules.policy import enforce_branch_policy
 
 logger = logging.getLogger("devgit.scoped_branch")
 
@@ -99,7 +101,7 @@ def package_base_name(base: str, app_repo: Path) -> str:
     return base if base in STANDARD_BASES else package_branch_name(base, app_repo)
 
 
-def _preflight(repo: Path, branch: str, base: str) -> Dict[str, Any]:
+def _preflight(repo: Path, branch: str, base: str, carry: bool = False) -> Dict[str, Any]:
     row: Dict[str, Any] = {"repo": repo.name, "path": str(repo), "branch": branch, "ok": True, "exists": False}
     code, cur, _ = run_git(repo, ["rev-parse", "--abbrev-ref", "HEAD"])
     row["previousBranch"] = cur if code == 0 else ""
@@ -109,11 +111,52 @@ def _preflight(repo: Path, branch: str, base: str) -> Dict[str, Any]:
     code, porcelain, err = run_git(repo, ["status", "--porcelain"])
     if code != 0:
         row.update(ok=False, error=f"git status failed: {err}")
-    elif porcelain.strip():
+    elif porcelain.strip() and not carry:
         row.update(ok=False, error="Working tree has uncommitted changes")
     elif not (_ref_exists(repo, f"refs/heads/{base}") or _ref_exists(repo, f"refs/remotes/origin/{base}")):
         row.update(ok=False, error=f"Base branch '{base}' not found locally or on origin")
+    if row["ok"] and carry and porcelain.strip():
+        row.update(carry=True, dirtyFilesCount=len(porcelain.strip().splitlines()))
     return row
+
+
+def _stash_ref(repo: Path, label: str) -> Optional[str]:
+    code, out, _ = run_git(repo, ["stash", "list", "--format=%gd%x09%gs"])
+    if code != 0:
+        return None
+    for line in out.splitlines():
+        ref, _, subject = line.partition("\t")
+        if subject.endswith(label):
+            return ref
+    return None
+
+
+def _stash(repo: Path, label: str) -> Tuple[bool, str]:
+    code, _, err = run_git(repo, ["stash", "push", "--include-untracked", "-m", label])
+    if code != 0 or not _stash_ref(repo, label):
+        return False, f"stash failed: {err or 'no stash created'}"
+    return True, ""
+
+
+def _restore(repo: Path, label: str, row: Dict[str, Any]) -> None:
+    """Pop the labelled stash onto whatever branch the repo is on. On conflict git keeps the stash."""
+    ref = _stash_ref(repo, label)
+    if not ref:
+        row.update(carryResult="missing", carryError=f"stash '{label}' not found")
+        return
+    code, out, err = run_git(repo, ["stash", "pop", ref])
+    if code == 0:
+        row["carryResult"] = "restored"
+    else:
+        row.update(carryResult="conflict", carryError=(err or out).strip(),
+                   carryStash=label)
+
+
+def _restore_all(rows: List[Dict[str, Any]], targets: List[Path], label: str) -> List[str]:
+    for row, repo in zip(rows, targets):
+        if row.get("stashed"):
+            _restore(repo, label, row)
+    return [r["repo"] for r in rows if r.get("carryResult") in ("conflict", "missing")]
 
 
 def _create_from_base(repo: Path, branch: str, base: str) -> Tuple[bool, str]:
@@ -133,17 +176,21 @@ def _create_from_base(repo: Path, branch: str, base: str) -> Tuple[bool, str]:
     return True, ""
 
 
+@enforce_branch_policy()
 def handle_git_branch_create_scoped(data: dict) -> Dict[str, Any]:
     """Create a branch from baseBranch in an app repo and every repo of its dependent Melos packages.
 
     branchName is the app's name; packages get package_branch_name(). Every repo is checked first and nothing
     changes unless all pass. Existing branches: reported as alreadyExists, or skipped when skipExisting is true.
+    carryChanges=true lets dirty repos through: their changes are stashed under one label, the branch is created,
+    and the stash is popped onto the new branch (also restored if the run stops partway; kept on conflict).
     dryRun=true only returns the plan."""
     repo_path = str(data.get("repoPath") or "").strip()
     branch = str(data.get("branchName") or "").strip()
     base = str(data.get("baseBranch") or "main").strip()
     dry_run = data.get("dryRun") is True
     skip_existing = data.get("skipExisting") is True
+    carry = data.get("carryChanges") is True
     token = str(data.get("githubToken") or "").strip()
 
     if not repo_path or not branch:
@@ -175,11 +222,11 @@ def handle_git_branch_create_scoped(data: dict) -> Dict[str, Any]:
     for repo in targets:
         is_app = repo == app_repo
         row = _preflight(repo, branch if is_app else package_branch_name(branch, app_repo),
-                         base if is_app else package_base_name(base, app_repo))
+                         base if is_app else package_base_name(base, app_repo), carry)
         row["base"] = base if is_app else package_base_name(base, app_repo)
         rows.append(row)
     info = {"package": scope["package"], "skippedPackages": scope.get("skippedPackages", []),
-            "baseBranch": base, "repos": rows}
+            "baseBranch": base, "repos": rows, "carryChanges": carry}
 
     existing = [r["repo"] for r in rows if r["exists"]]
     missing = [r["repo"] for r in rows if not r["exists"]]
@@ -197,9 +244,25 @@ def handle_git_branch_create_scoped(data: dict) -> Dict[str, Any]:
         return {**info, "success": False, "changed": False,
                 "error": "Pre-check failed in " + ", ".join(f"{r['repo']} ({r['error']})" for r in failed)
                          + "; nothing was changed"}
+    carried = [r["repo"] for r in rows if r.get("carry") and not r["exists"]]
+    info["carriedRepos"] = carried
     if dry_run:
+        extra = f"; would carry uncommitted changes in {len(carried)} repo(s)" if carried else ""
         return {**info, "success": True, "changed": False, "dryRun": True,
-                "message": f"Plan OK: would create the branch from '{base}' in {len(missing)} repo(s)"}
+                "message": f"Plan OK: would create the branch from '{base}' in {len(missing)} repo(s){extra}"}
+
+    label = f"devgit-carry {branch} {int(time.time())}"
+    for row, repo in zip(rows, targets):
+        if not row.get("carry") or row["exists"]:
+            continue
+        done, err = _stash(repo, label)
+        if not done:
+            row.update(ok=False, error=err)
+            stuck = _restore_all(rows, targets, label)
+            return {**info, "success": False, "changed": bool(stuck), "conflictRepos": stuck,
+                    "error": f"Could not stash changes in {repo.name}: {err}. Nothing was created"
+                             + (f"; restore failed in {', '.join(stuck)} (stash kept)" if stuck else "")}
+        row["stashed"] = True
 
     for row, repo in zip(rows, targets):
         if row["exists"]:
@@ -208,7 +271,18 @@ def handle_git_branch_create_scoped(data: dict) -> Dict[str, Any]:
         row["created"] = done
         if not done:
             row.update(ok=False, error=err)
-            return {**info, "success": False, "changed": True,
-                    "error": f"Stopped at {repo.name}: {err}. Earlier repos keep the new branch."}
-    return {**info, "success": True, "changed": True,
-            "message": f"Created the branch from '{base}' in {len(missing)} repo(s)"}
+            stuck = _restore_all(rows, targets, label)
+            return {**info, "success": False, "changed": True, "conflictRepos": stuck,
+                    "error": f"Stopped at {repo.name}: {err}. Earlier repos keep the new branch."
+                             + (" Carried changes were restored on each repo's current branch." if carried else "")
+                             + (f" Restore conflicted in {', '.join(stuck)} (stash kept)." if stuck else "")}
+
+    stuck = _restore_all(rows, targets, label)
+    msg = f"Created the branch from '{base}' in {len(missing)} repo(s)"
+    if carried:
+        msg += f"; carried uncommitted changes in {len(carried) - len(stuck)} of {len(carried)} repo(s)"
+    if stuck:
+        return {**info, "success": False, "changed": True, "conflictRepos": stuck,
+                "error": msg + f". Restoring changes conflicted in {', '.join(stuck)}: resolve the conflicts there; "
+                               "the stash is kept until you drop it."}
+    return {**info, "success": True, "changed": True, "message": msg}

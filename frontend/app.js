@@ -1842,7 +1842,10 @@ function pollGitFetchJob(jobId, startedAt = Date.now()) {
             const job = data.job;
             if (job.status === 'running' || job.status === 'stopping') {
                 setGitStatus('Fetching… (running)');
-                setTimeout(() => pollGitFetchJob(jobId, startedAt), 900);
+                // Back off: 1s for first 5s, then 2s, then 5s after 30s (long fetches)
+                const elapsedMs = Date.now() - startedAt;
+                const delay = elapsedMs < 5000 ? 1000 : (elapsedMs < 30000 ? 2000 : 5000);
+                setTimeout(() => pollGitFetchJob(jobId, startedAt), delay);
                 return;
             }
 

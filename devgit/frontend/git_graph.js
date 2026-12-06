@@ -77,7 +77,8 @@ async function loadGitGraph() {
             });
 
             html += `
-                <div style="display:flex; align-items:center; gap:10px; padding:4px 8px; border-radius:4px; background:rgba(255,255,255,0.015); hover:background:rgba(255,255,255,0.04);">
+                <div style="display:flex; align-items:center; gap:10px; padding:4px 8px; border-radius:4px; background:rgba(255,255,255,0.015); hover:background:rgba(255,255,255,0.04);"
+                    oncontextmenu="showGraphCommitMenu(event, '${escapeHtml(c.hash)}')">
                     <!-- Node & Lane connector -->
                     <div style="width: 80px; display:flex; align-items:center; position:relative;">
                         <span style="display:inline-block; margin-left:${laneOffset}px; width:10px; height:10px; border-radius:50%; background:${color}; box-shadow:0 0 6px ${color};"></span>
@@ -97,6 +98,8 @@ async function loadGitGraph() {
                         <span>${escapeHtml(c.author)}</span>
                         <span>&bull;</span>
                         <span style="color:#64748b;">${escapeHtml(c.date)}</span>
+                        <button type="button" title="Commit actions" onclick="showGraphCommitMenu(event, '${escapeHtml(c.hash)}')"
+                            style="background:none; border:none; color:#94a3b8; cursor:pointer; font-size:14px; padding:0 4px;">⋯</button>
                     </div>
                 </div>
             `;
@@ -106,6 +109,42 @@ async function loadGitGraph() {
     } catch (err) {
         container.innerHTML = `<div style="color:#ef4444; font-size:13px; padding:20px;">Error: ${escapeHtml(err.message)}</div>`;
     }
+}
+
+// Per-commit actions (cherry-pick / revert / reset), provided by commit_ops.js and reflog.js when loaded.
+function showGraphCommitMenu(event, hash) {
+    event.preventDefault();
+    event.stopPropagation();
+    document.getElementById('gitGraphCommitMenu')?.remove();
+    const repo = _currentGraphRepo;
+    const items = [];
+    if (typeof window.openCommitOpsModal === 'function') {
+        items.push(['🍒 Cherry-pick…', () => window.openCommitOpsModal(repo, { hash })]);
+    }
+    if (typeof window.devgitRevertCommit === 'function') {
+        items.push(['↩️ Revert', async () => { const r = await window.devgitRevertCommit(repo, hash); if (r && r.success) loadGitGraph(); }]);
+    }
+    if (typeof window.devgitResetToCommit === 'function') {
+        items.push(['⏪ Reset branch here', async () => { const r = await window.devgitResetToCommit(repo, hash); if (r && r.success) loadGitGraph(); }]);
+    }
+    if (!items.length) return;
+
+    const menu = document.createElement('div');
+    menu.id = 'gitGraphCommitMenu';
+    menu.style.cssText = `position:fixed; left:${event.clientX}px; top:${event.clientY}px; z-index:100001; background:#0f172a;
+        border:1px solid #1e293b; border-radius:6px; padding:4px; box-shadow:0 8px 20px rgba(0,0,0,.5); min-width:180px;`;
+    items.forEach(([label, fn]) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = label;
+        btn.style.cssText = 'display:block; width:100%; text-align:left; background:none; border:none; color:#e2e8f0; font-size:12px; padding:6px 10px; cursor:pointer; border-radius:4px;';
+        btn.onmouseenter = () => { btn.style.background = 'rgba(255,255,255,0.08)'; };
+        btn.onmouseleave = () => { btn.style.background = 'none'; };
+        btn.onclick = () => { menu.remove(); fn(); };
+        menu.appendChild(btn);
+    });
+    document.body.appendChild(menu);
+    setTimeout(() => document.addEventListener('click', () => menu.remove(), { once: true }), 0);
 }
 
 function createGraphModalDom() {

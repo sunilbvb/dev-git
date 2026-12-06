@@ -160,8 +160,31 @@ async function resolveConflict(strategy) {
     }
 }
 
+async function continueActiveConflictOperation() {
+    try {
+        const res = await fetch(apiUrl('/api/git/conflict/continue'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ repoPath: _currentConflictRepo })
+        });
+        const data = await res.json();
+        if (data.success) {
+            showToast(data.message || 'Operation continued', 'success');
+            closeConflictsModal();
+            if (typeof loadGitRepos === 'function') loadGitRepos(true);
+        } else if (data.inProgress) {
+            showToast(data.error || 'Stopped on another conflict', 'error');
+            if (typeof openConflictsModal === 'function') openConflictsModal(_currentConflictRepo);
+        } else {
+            showToast(data.error || 'Failed to continue', 'error');
+        }
+    } catch (err) {
+        showToast('Network error: ' + err.message, 'error');
+    }
+}
+
 async function abortActiveConflictOperation() {
-    if (!confirm('Are you sure you want to abort the merge or rebase? All uncommitted resolution work will be discarded.')) return;
+    if (!confirm('Are you sure you want to abort the active merge, rebase, cherry-pick or revert? All uncommitted resolution work will be discarded.')) return;
 
     try {
         const res = await fetch(apiUrl('/api/git/conflict/abort'), {
@@ -216,8 +239,11 @@ function createConflictModalDom() {
                 </div>
             </div>
             <div class="ui-modal-footer" style="display: flex; justify-content: space-between;">
-                <button class="ui-button" data-variant="danger" data-size="sm" type="button" onclick="abortActiveConflictOperation()">Abort Merge/Rebase</button>
-                <button class="ui-button" data-variant="outline" data-size="sm" type="button" onclick="closeConflictsModal()">Close</button>
+                <button class="ui-button" data-variant="danger" data-size="sm" type="button" onclick="abortActiveConflictOperation()">Abort Operation</button>
+                <div style="display: flex; gap: 8px;">
+                    <button class="ui-button" data-variant="primary" data-size="sm" type="button" onclick="continueActiveConflictOperation()">Continue</button>
+                    <button class="ui-button" data-variant="outline" data-size="sm" type="button" onclick="closeConflictsModal()">Close</button>
+                </div>
             </div>
         </div>
     `;

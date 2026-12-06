@@ -36,6 +36,20 @@ A lightweight, zero-dependency, local web-based dashboard designed for managing 
   - Interactive Git DAG commit graph with lane and branch topology rendering.
   - Repository Health Doctor: audit stale merged branches, unpushed tags, and oversized files.
   - Visual Worktree Manager: inspect, add, remove, and prune linked Git worktrees.
+  - Create GitHub pull requests from the dashboard, for one repo or every repo on the same branch.
+  - Undo / reflog safety net: restore lost commits, undo resets and merges, recover deleted branches.
+  - Cherry-pick and revert commits, from a list or the commit graph's ⋯ menu.
+  - Rebase & Squash: reorder, reword, squash or drop a branch's commits (backup branch saved first).
+  - Conflict Resolver can now continue a merge, rebase, cherry-pick or revert after you resolve it.
+  - Changelog generator: group conventional commits and prepend them to `CHANGELOG.md`.
+- **Workspace Tools** (🧰 Tools button or `M`):
+  - Code search across every repo (`git grep`), with plain or regex matching.
+  - File history and line-by-line blame, following renames.
+  - Submodule status, init, update and sync.
+  - Auto-fetch in the background, with a browser notification when a repo falls behind.
+  - Branch naming and protected-branch rules, in warn or block mode.
+  - Pubspec dependency checker: spot packages pinned to different versions across repos and Melos packages, then align them.
+  - Check runner: run `dart`/`flutter analyze` and tests (or npm/pytest) across repos, with an optional gate before Release All.
   - Tag creation, version bumping (SemVer), and GitHub-ready release summaries.
 - **Embedded Interactive Terminal:**
   - Run Git commands directly within specific repositories from the web UI.
@@ -110,6 +124,29 @@ Options:
   --host HOST            HTTP host binding (default: 127.0.0.1)
   -o, --open             Automatically open DevGit in default web browser
 ```
+
+---
+
+## 🤖 MCP Server (Claude Code and other agents)
+
+`./mcp.sh` runs DevGit as an [MCP](https://modelcontextprotocol.io) server on stdio. It calls the same handlers as the dashboard, in-process, so no dashboard server or session token is needed. It needs [uv](https://docs.astral.sh/uv/), which supplies Python 3.10+ and the `mcp` package on first run.
+
+```bash
+claude mcp add devgit --scope user -- /path/to/dev-git/mcp.sh --workspace /path/to/workspace
+```
+
+`--mode` picks which tools are exposed (default `safe`):
+
+| Mode | Tools |
+| :--- | :--- |
+| `read` | 17 read-only tools: `list_repos`, `repo_info`, `diff`, `search_code`, `file_info`, `doctor`, `dependencies`, `conflicts`, previews (PR, changelog, rebase plan, version bump) |
+| `safe` | adds 14 local, undoable actions: `fetch`, `pull`, `create_branch` (scoped Melos fan-out), `checkout`, `stage`, `stash`, `resolve_conflict`, `run_checks`, ... |
+| `full` | adds 21 actions that commit, push, tag, merge, delete or rewrite history: `commit`, `push`, `tag`, `create_pr`, `rewrite_history`, `release_all_run`, ... |
+
+- `create_branch`, `align_dependency` and `release_all_run` are refused until a dry run or preview with the same arguments has run.
+- Every `repo` argument takes a repo name (`gyo_business`), a workspace-relative path, or an absolute path.
+- Remote operations use `GITHUB_TOKEN` (or `GH_TOKEN`) from the server's environment; tools never take a token as input.
+- Prompts: `start_branch`, `status_report`, `sync_all`, `release_prep`. Resources: the agent guide, the Git workflow, the app list.
 
 ---
 

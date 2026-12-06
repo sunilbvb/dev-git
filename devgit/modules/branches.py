@@ -7,6 +7,7 @@ from typing import Dict, Any, List, Optional
 from devgit.core.git import get_workspace_root, discover_git_repos, run_git, git_repo_status, validate_ref
 from devgit.core.jobs import create_job, append_job_log, complete_job
 from devgit.modules.release import _get_pubspec_version
+from devgit.modules.policy import enforce_branch_policy
 
 logger = logging.getLogger("devgit.branches")
 
@@ -132,6 +133,7 @@ def serve_git_branches(path_str: str) -> Dict[str, Any]:
     }
 
 
+@enforce_branch_policy()
 def handle_git_branch_create(data: dict) -> Dict[str, Any]:
     repo_path = str(data.get("repoPath") or "").strip()
     branch_name = str(data.get("branchName") or data.get("name") or "").strip()
@@ -217,6 +219,12 @@ def handle_git_branch_finish(data: dict) -> Dict[str, Any]:
     return {"success": True, "message": f"Merged '{branch_name}' into '{base_branch}' and deleted the branch."}
 
 
+def _hotfix_branch_name(data: dict) -> str:
+    name = str(data.get("name") or data.get("branchName") or "").strip()
+    return name if not name or name.startswith("hotfix/") else f"hotfix/{name}"
+
+
+@enforce_branch_policy(_hotfix_branch_name)
 def handle_git_hotfix_create(data: dict) -> Dict[str, Any]:
     """Create a hotfix branch based on main, pulling latest updates first."""
     repo_path = str(data.get("repoPath") or "").strip()
