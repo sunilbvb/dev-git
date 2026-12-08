@@ -3,12 +3,13 @@ import logging
 import re
 import urllib.error
 import urllib.parse
-import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Dict, Any, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse, parse_qs
 
 from devgit.core.git import get_workspace_root, discover_git_repos, run_git, validate_ref
+from devgit.core.github import GITHUB_API_BASE, GITHUB_HOSTS, github_error_detail, github_request
 from devgit.modules.changelog import read_commits, group_commits, render_groups_markdown
 
 logger = logging.getLogger("devgit.pull_requests")
@@ -50,14 +51,11 @@ def parse_remote_url(url: str) -> Optional[Dict[str, str]]:
     return {"host": host.lower(), "owner": parts[0], "repo": parts[1]}
 
 
-GITHUB_HOSTS = {"github.com", "www.github.com"}
-
-
 def _api_base(host: str) -> str:
     # The saved token is a github.com token; never send it to a host taken from a remote URL.
     if host not in GITHUB_HOSTS:
         raise ValueError(f"Pull requests are only supported for github.com remotes (origin host: {host})")
-    return "https://api.github.com"
+    return GITHUB_API_BASE
 
 
 def _resolve_repo(repo_path: str):
@@ -174,24 +172,8 @@ def serve_git_pr_preview(path_str: str) -> Dict[str, Any]:
 
 
 def _github_request(method: str, url: str, token: str, payload: Optional[dict] = None) -> Tuple[int, Any]:
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, method=method, headers={
-        "Accept": "application/vnd.github+json",
-        "Authorization": f"Bearer {token}",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "DevGit",
-        "Content-Type": "application/json",
-    })
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            raw = resp.read().decode("utf-8") or "null"
-            return resp.status, json.loads(raw)
-    except urllib.error.HTTPError as e:
-        try:
-            body = json.loads(e.read().decode("utf-8") or "null")
-        except (ValueError, OSError):
-            body = None
-        return e.code, body
+    status, body, _ = github_request(method, url, token, payload)
+    return status, body
 
 
 def _github_error(status: int, body: Any) -> str:
@@ -280,3 +262,323 @@ def handle_git_pr_create(data: dict) -> Dict[str, Any]:
 
     logger.warning("GitHub PR create failed for %s/%s: HTTP %s", owner, repo, status)
     return {"success": False, "error": _github_error(status, resp)}
+
+
+_PR_STATES = {"open", "closed", "all"}
+_PR_ROLES = {"all", "authored", "review_requested", "involved"}
+
+
+def _resolve_viewer(token: str) -> Tuple[str, Optional[Dict[str, Any]]]:
+    if not token:
+        return "", None
+    try:
+        st, body, hdrs = github_request("GET", f"{GITHUB_API_BASE}/user", token)
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return "", {"success": False, "error": f"Could not reach GitHub: {getattr(e, 'reason', e)}"}
+    if st != 200 or not isinstance(body, dict):
+        return "", github_error_detail(st, body, hdrs, "authenticating GitHub user")
+    return str(body.get("login") or ""), None
+
+
+def _normalize_pr_item(repo_dir: Path, origin: Dict[str, str], pr: dict, viewer: str) -> Dict[str, Any]:
+    user_obj = pr.get("user") if isinstance(pr.get("user"), dict) else {}
+    author = str(user_obj.get("login") or "")
+    head_obj = pr.get("head") if isinstance(pr.get("head"), dict) else {}
+    base_obj = pr.get("base") if isinstance(pr.get("base"), dict) else {}
+    reviewers = [
+        str(r.get("login") or "")
+        for r in (pr.get("requested_reviewers") or [])
+        if isinstance(r, dict) and r.get("login")
+    ]
+    assignees = [
+        str(a.get("login") or "")
+        for a in (pr.get("assignees") or [])
+        if isinstance(a, dict) and a.get("login")
+    ]
+    labels = [
+        {"name": str(lb.get("name") or ""), "color": str(lb.get("color") or "")}
+        for lb in (pr.get("labels") or [])
+        if isinstance(lb, dict) and lb.get("name")
+    ]
+    viewer_l = viewer.lower()
+    is_mine = bool(viewer_l and author.lower() == viewer_l)
+    needs_review = bool(viewer_l and any(r.lower() == viewer_l for r in reviewers))
+    is_assigned = bool(viewer_l and any(a.lower() == viewer_l for a in assignees))
+    return {
+        "repo": repo_dir.name,
+        "repoPath": str(repo_dir),
+        "owner": origin["owner"],
+        "repoName": origin["repo"],
+        "number": pr.get("number"),
+        "title": str(pr.get("title") or ""),
+        "state": str(pr.get("state") or ""),
+        "draft": bool(pr.get("draft")),
+        "htmlUrl": str(pr.get("html_url") or ""),
+        "headRef": str(head_obj.get("ref") or ""),
+        "headSha": str(head_obj.get("sha") or ""),
+        "baseRef": str(base_obj.get("ref") or ""),
+        "author": author,
+        "requestedReviewers": reviewers,
+        "assignees": assignees,
+        "labels": labels,
+        "isMine": is_mine,
+        "needsMyReview": needs_review,
+        "isInvolved": is_mine or needs_review or is_assigned,
+        "createdAt": str(pr.get("created_at") or ""),
+        "updatedAt": str(pr.get("updated_at") or ""),
+    }
+
+
+def _fetch_repo_prs(
+    repo_dir: Path,
+    origin: Dict[str, str],
+    state: str,
+    limit: int,
+    token: str,
+    viewer: str,
+) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, str]]]:
+    qs = urllib.parse.urlencode({"state": state, "sort": "updated", "direction": "desc", "per_page": limit})
+    url = f"{GITHUB_API_BASE}/repos/{origin['owner']}/{origin['repo']}/pulls?{qs}"
+    try:
+        st, body, hdrs = github_request("GET", url, token)
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return [], {"repo": repo_dir.name, "repoPath": str(repo_dir), "error": f"Could not reach GitHub: {getattr(e, 'reason', e)}"}
+    if st != 200 or not isinstance(body, list):
+        err = github_error_detail(st, body, hdrs, f"listing PRs for {origin['owner']}/{origin['repo']}")
+        return [], {"repo": repo_dir.name, "repoPath": str(repo_dir), "error": err["error"]}
+    return [_normalize_pr_item(repo_dir, origin, pr, viewer) for pr in body if isinstance(pr, dict)], None
+
+
+def handle_git_pr_list(data: dict) -> Dict[str, Any]:
+    """List GitHub pull requests for one repo or across all GitHub repos in the workspace."""
+    repo_path = str(data.get("repoPath") or "").strip()
+    state = str(data.get("state") or "open").strip().lower()
+    role = str(data.get("role") or "all").strip().lower()
+    token = str(data.get("githubToken") or "").strip()
+
+    if state not in _PR_STATES:
+        return {"success": False, "error": f"state must be one of {', '.join(sorted(_PR_STATES))}"}
+    if role not in _PR_ROLES:
+        return {"success": False, "error": f"role must be one of {', '.join(sorted(_PR_ROLES))}"}
+    try:
+        limit = max(1, min(100, int(data.get("limit") or 30)))
+    except (TypeError, ValueError):
+        return {"success": False, "error": "limit must be a number"}
+
+    if role != "all" and not token:
+        return {"success": False, "error": "A GitHub token is required to filter PRs by your user"}
+
+    if repo_path and repo_path.lower() != "all":
+        target, err = _resolve_repo(repo_path)
+        if err:
+            return err
+        targets = [target]
+    else:
+        targets = discover_git_repos(get_workspace_root())
+
+    viewer, viewer_err = _resolve_viewer(token)
+    if viewer_err:
+        return viewer_err
+
+    github_targets: List[Tuple[Path, Dict[str, str]]] = []
+    skipped_non_github: List[str] = []
+    for t in targets:
+        origin = _origin_info(t)
+        if not origin or origin["host"] not in GITHUB_HOSTS:
+            skipped_non_github.append(t.name)
+            continue
+        github_targets.append((t, origin))
+
+    if repo_path and repo_path.lower() != "all" and not github_targets:
+        return {"success": False, "error": "Origin remote is not a recognizable github.com URL"}
+
+    all_prs: List[Dict[str, Any]] = []
+    repo_errors: List[Dict[str, str]] = []
+    if github_targets:
+        with ThreadPoolExecutor(max_workers=min(4, len(github_targets))) as pool:
+            futs = [pool.submit(_fetch_repo_prs, t, origin, state, limit, token, viewer) for t, origin in github_targets]
+            for fut in futs:
+                items, r_err = fut.result()
+                all_prs.extend(items)
+                if r_err:
+                    repo_errors.append(r_err)
+
+    counts = {
+        "total": len(all_prs),
+        "authored": sum(1 for p in all_prs if p["isMine"]),
+        "reviewRequested": sum(1 for p in all_prs if p["needsMyReview"]),
+        "involved": sum(1 for p in all_prs if p["isInvolved"]),
+    }
+
+    if role == "authored":
+        filtered = [p for p in all_prs if p["isMine"]]
+    elif role == "review_requested":
+        filtered = [p for p in all_prs if p["needsMyReview"]]
+    elif role == "involved":
+        filtered = [p for p in all_prs if p["isInvolved"]]
+    else:
+        filtered = all_prs
+
+    filtered.sort(key=lambda p: p.get("updatedAt", ""), reverse=True)
+    return {
+        "success": True,
+        "viewer": viewer,
+        "state": state,
+        "role": role,
+        "prs": filtered,
+        "counts": counts,
+        "repoCount": len(github_targets),
+        "repoErrors": repo_errors,
+        "skippedNonGithub": skipped_non_github,
+    }
+
+
+def _summarize_reviews(reviews_body: Any) -> List[Dict[str, str]]:
+    if not isinstance(reviews_body, list):
+        return []
+    latest: Dict[str, str] = {}
+    for rv in reviews_body:
+        if not isinstance(rv, dict):
+            continue
+        user = rv.get("user") if isinstance(rv.get("user"), dict) else {}
+        login = str(user.get("login") or "")
+        st = str(rv.get("state") or "")
+        if login and st and st != "COMMENTED":
+            latest[login] = st
+        elif login and st and login not in latest:
+            latest[login] = st
+    return [{"reviewer": k, "state": v} for k, v in latest.items()]
+
+
+def _summarize_checks(runs_body: Any) -> Dict[str, Any]:
+    runs_raw = runs_body.get("check_runs") if isinstance(runs_body, dict) else []
+    if not isinstance(runs_raw, list) or not runs_raw:
+        return {"state": "none", "total": 0, "passed": 0, "failed": 0, "pending": 0, "runs": []}
+
+    runs = []
+    passed = failed = pending = 0
+    for r in runs_raw:
+        if not isinstance(r, dict):
+            continue
+        status = str(r.get("status") or "")
+        conclusion = str(r.get("conclusion") or "")
+        if status != "completed":
+            pending += 1
+        elif conclusion in ("success", "neutral", "skipped"):
+            passed += 1
+        else:
+            failed += 1
+        runs.append({
+            "name": str(r.get("name") or ""),
+            "status": status,
+            "conclusion": conclusion,
+            "detailsUrl": str(r.get("html_url") or ""),
+        })
+
+    overall = "failure" if failed else ("pending" if pending else "success")
+    return {
+        "state": overall,
+        "total": len(runs),
+        "passed": passed,
+        "failed": failed,
+        "pending": pending,
+        "runs": runs,
+    }
+
+
+def handle_git_pr_detail(data: dict) -> Dict[str, Any]:
+    """Fetch detailed PR status: description, mergeability, diff stats, reviews, and CI checks."""
+    target, error = _resolve_repo(str(data.get("repoPath") or "").strip())
+    if error:
+        return error
+    try:
+        number = int(data.get("number") or 0)
+    except (TypeError, ValueError):
+        number = 0
+    if number <= 0:
+        return {"success": False, "error": "Missing or invalid PR number"}
+
+    token = str(data.get("githubToken") or "").strip()
+    origin = _origin_info(target)
+    if not origin or origin["host"] not in GITHUB_HOSTS:
+        return {"success": False, "error": "Origin remote is not a recognizable github.com URL"}
+
+    base_url = f"{GITHUB_API_BASE}/repos/{origin['owner']}/{origin['repo']}/pulls/{number}"
+    try:
+        st, pr_body, hdrs = github_request("GET", base_url, token)
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return {"success": False, "error": f"Could not reach GitHub: {getattr(e, 'reason', e)}"}
+    if st != 200 or not isinstance(pr_body, dict):
+        return github_error_detail(st, pr_body, hdrs, f"fetching PR #{number}")
+
+    reviews: List[Dict[str, str]] = []
+    try:
+        rv_st, rv_body, _ = github_request("GET", f"{base_url}/reviews?per_page=50", token)
+        if rv_st == 200:
+            reviews = _summarize_reviews(rv_body)
+    except (urllib.error.URLError, OSError, ValueError):
+        pass
+
+    head_sha = str((pr_body.get("head") or {}).get("sha") or "")
+    checks: Dict[str, Any] = {"state": "none", "total": 0, "passed": 0, "failed": 0, "pending": 0, "runs": []}
+    if head_sha:
+        chk_url = f"{GITHUB_API_BASE}/repos/{origin['owner']}/{origin['repo']}/commits/{head_sha}/check-runs?per_page=50"
+        try:
+            ck_st, ck_body, _ = github_request("GET", chk_url, token)
+            if ck_st == 200:
+                checks = _summarize_checks(ck_body)
+        except (urllib.error.URLError, OSError, ValueError):
+            pass
+
+    return {
+        "success": True,
+        "number": pr_body.get("number"),
+        "title": str(pr_body.get("title") or ""),
+        "body": str(pr_body.get("body") or ""),
+        "state": str(pr_body.get("state") or ""),
+        "draft": bool(pr_body.get("draft")),
+        "merged": bool(pr_body.get("merged")),
+        "mergeable": pr_body.get("mergeable"),
+        "mergeableState": str(pr_body.get("mergeable_state") or ""),
+        "htmlUrl": str(pr_body.get("html_url") or ""),
+        "headRef": str((pr_body.get("head") or {}).get("ref") or ""),
+        "baseRef": str((pr_body.get("base") or {}).get("ref") or ""),
+        "commits": int(pr_body.get("commits") or 0),
+        "additions": int(pr_body.get("additions") or 0),
+        "deletions": int(pr_body.get("deletions") or 0),
+        "changedFiles": int(pr_body.get("changed_files") or 0),
+        "comments": int(pr_body.get("comments") or 0),
+        "reviewComments": int(pr_body.get("review_comments") or 0),
+        "reviews": reviews,
+        "checks": checks,
+    }
+
+
+def handle_git_pr_checkout(data: dict) -> Dict[str, Any]:
+    """Fetch a PR's head branch from origin and check it out locally (requires clean tree)."""
+    target, error = _resolve_repo(str(data.get("repoPath") or "").strip())
+    if error:
+        return error
+
+    head_ref = str(data.get("headRef") or "").strip()
+    valid, reason = validate_ref(head_ref)
+    if not valid:
+        return {"success": False, "error": f"Invalid headRef: {reason}"}
+
+    token = str(data.get("githubToken") or "").strip()
+    _, status_out, _ = run_git(target, ["status", "--porcelain"])
+    if status_out.strip():
+        return {"success": False, "error": "Working tree has uncommitted changes; commit or stash before checking out a PR."}
+
+    code, out, err = run_git(target, ["fetch", "origin", "--", head_ref], timeout=60, token=token)
+    if code != 0:
+        return {"success": False, "error": f"Failed to fetch '{head_ref}' from origin: {err or out}"}
+
+    if _ref_exists(target, f"refs/heads/{head_ref}"):
+        code, out, err = run_git(target, ["checkout", head_ref])
+    else:
+        code, out, err = run_git(target, ["checkout", "-B", head_ref, f"origin/{head_ref}"])
+    if code != 0:
+        return {"success": False, "error": f"Failed to checkout '{head_ref}': {err or out}"}
+
+    return {"success": True, "branch": head_ref, "message": f"Checked out PR branch '{head_ref}'."}

@@ -391,6 +391,24 @@ def pr_preview(repo: str, head: str = "", base: str = "") -> str:
     return _result(_get(router.serve_git_pr_preview, repoPath=str(resolve_repo(repo)), head=head, base=base))
 
 
+@tool("read", remote=True)
+def list_prs(repo: str = "", state: Literal["open", "closed", "all"] = "open",
+             role: Literal["all", "authored", "review_requested", "involved"] = "all",
+             limit: int = 30) -> str:
+    """List GitHub pull requests for `repo` or across all GitHub repos in the workspace when `repo` is empty.
+    role=authored|review_requested|involved requires GITHUB_TOKEN in the server environment."""
+    path = str(resolve_repo(repo)) if repo else "all"
+    return _result(_post(router.handle_git_pr_list, repoPath=path, state=state, role=role,
+                         limit=limit, **_token()))
+
+
+@tool("read", remote=True)
+def pr_detail(repo: str, number: int) -> str:
+    """Inspect a GitHub PR's body, mergeability, file stats, reviewer verdicts, and CI check runs."""
+    return _result(_post(router.handle_git_pr_detail, repoPath=str(resolve_repo(repo)),
+                         number=number, **_token()))
+
+
 @tool("read")
 def changelog_preview(repo: str, from_ref: str = "", to_ref: str = "HEAD", version: str = "") -> str:
     """Changelog Markdown grouped by conventional-commit type for from_ref..to_ref.
@@ -465,6 +483,13 @@ def pull(repo: str, wait_seconds: int = 60) -> str:
     """git pull on the repo's current branch (creates a merge commit if the branch has diverged; check
     ahead/behind in list_repos first). Runs as a job; waits up to wait_seconds."""
     return _result(_post(router.handle_git_pull, repoPath=str(resolve_repo(repo)), **_token()), wait=wait_seconds)
+
+
+@tool("safe", remote=True)
+def checkout_pr(repo: str, head_ref: str) -> str:
+    """Fetch a PR's head branch from origin and check it out locally (requires a clean working tree)."""
+    return _result(_post(router.handle_git_pr_checkout, repoPath=str(resolve_repo(repo)),
+                         headRef=head_ref, **_token()))
 
 
 @tool("safe", remote=True)

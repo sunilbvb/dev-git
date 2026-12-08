@@ -130,6 +130,9 @@ from devgit.modules.commits import (
 from devgit.modules.pull_requests import (
     serve_git_pr_preview,
     handle_git_pr_create,
+    handle_git_pr_list,
+    handle_git_pr_detail,
+    handle_git_pr_checkout,
 )
 
 from devgit.modules.changelog import (

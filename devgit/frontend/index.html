@@ -88,6 +88,9 @@
                             <button class="ui-button" data-variant="outline" data-size="xs" id="gitToolsLauncherBtn" type="button" title="Pull requests, undo, rebase, blame, search, deps, checks and more (Shortcut: M)" style="display: flex; align-items: center; gap: 5px;" onclick="if(typeof openDevgitToolsLauncher==='function')openDevgitToolsLauncher();">
                                 🧰 Tools <span style="font-size: 10px; opacity: 0.6; font-family: monospace;">(M)</span>
                             </button>
+                            <button class="ui-button" data-variant="outline" data-size="xs" id="gitPrInboxBtn" type="button" title="View Pull Requests across repositories" style="display: flex; align-items: center; gap: 5px;" onclick="if(typeof openPrInboxModal==='function')openPrInboxModal();">
+                                📥 PRs
+                            </button>
                             <button class="ui-button" data-variant="outline" data-size="xs" id="gitCopyStandupBtn" type="button" title="Copy Markdown summary of dirty repos and current branches to clipboard (Shortcut: C)" style="display: flex; align-items: center; gap: 5px;">
                                 📋 Copy Standup Summary <span style="font-size: 10px; opacity: 0.6; font-family: monospace;">(C)</span>
                             </button>
@@ -1506,6 +1509,7 @@ SOFTWARE.</div>
     <script src="doctor_panel.js?v=1.0.0"></script>
     <script src="devgit_tools.js?v=1.0.0"></script>
     <script src="pull_requests.js?v=1.0.0"></script>
+    <script src="pr_inbox.js?v=1.0.0"></script>
     <script src="changelog.js?v=1.0.0"></script>
     <script src="reflog.js?v=1.0.0"></script>
     <script src="commit_ops.js?v=1.0.0"></script>

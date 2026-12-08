@@ -14,7 +14,10 @@ if str(ROOT_DIR) not in sys.path:
 
 from devgit.core.git import set_workspace_root, get_workspace_root
 from devgit.modules.pull_requests import (
+    handle_git_pr_checkout,
     handle_git_pr_create,
+    handle_git_pr_detail,
+    handle_git_pr_list,
     parse_remote_url,
     serve_git_pr_preview,
 )
@@ -217,6 +220,126 @@ class TestPullRequests(unittest.TestCase):
         self.assertFalse(res["success"])
         self.assertIn("github.com", res["error"])
         urlopen.assert_not_called()
+
+    def test_list_prs_filters_by_role_and_workspace(self):
+        self._use_github_origin()
+        sample_prs = [
+            {
+                "number": 12,
+                "title": "feat: my pr",
+                "state": "open",
+                "draft": False,
+                "html_url": "https://github.com/acme/app/pull/12",
+                "head": {"ref": "feature/a", "sha": "abc123"},
+                "base": {"ref": "develop"},
+                "user": {"login": "alice"},
+                "requested_reviewers": [{"login": "bob"}],
+                "assignees": [],
+                "labels": [{"name": "enhancement", "color": "a2eeef"}],
+                "created_at": "2026-12-01T10:00:00Z",
+                "updated_at": "2026-12-02T10:00:00Z",
+            },
+            {
+                "number": 14,
+                "title": "fix: review needed",
+                "state": "open",
+                "draft": True,
+                "html_url": "https://github.com/acme/app/pull/14",
+                "head": {"ref": "fix/b", "sha": "def456"},
+                "base": {"ref": "main"},
+                "user": {"login": "bob"},
+                "requested_reviewers": [{"login": "alice"}],
+                "assignees": [],
+                "labels": [],
+                "created_at": "2026-12-01T11:00:00Z",
+                "updated_at": "2026-12-03T10:00:00Z",
+            },
+        ]
+
+        def fake_urlopen(req, timeout=None):
+            if req.full_url == "https://api.github.com/user":
+                return FakeResponse(200, {"login": "alice"})
+            if req.full_url.startswith("https://api.github.com/repos/acme/app/pulls"):
+                return FakeResponse(200, sample_prs)
+            raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            res_all = handle_git_pr_list({"repoPath": "all", "state": "open", "role": "all", "githubToken": "tok"})
+            res_mine = handle_git_pr_list({"repoPath": str(self.repo), "role": "authored", "githubToken": "tok"})
+            res_rev = handle_git_pr_list({"repoPath": str(self.repo), "role": "review_requested", "githubToken": "tok"})
+
+        self.assertTrue(res_all["success"], res_all)
+        self.assertEqual(res_all["viewer"], "alice")
+        self.assertEqual(res_all["counts"]["total"], 2)
+        self.assertEqual(res_all["counts"]["authored"], 1)
+        self.assertEqual(res_all["counts"]["reviewRequested"], 1)
+        self.assertEqual([p["number"] for p in res_all["prs"]], [14, 12])
+        self.assertEqual([p["number"] for p in res_mine["prs"]], [12])
+        self.assertEqual([p["number"] for p in res_rev["prs"]], [14])
+
+        # Role filter requires token
+        no_tok = handle_git_pr_list({"repoPath": str(self.repo), "role": "authored"})
+        self.assertFalse(no_tok["success"])
+        self.assertIn("token", no_tok["error"])
+
+    def test_pr_detail_summarizes_reviews_and_checks(self):
+        self._use_github_origin()
+
+        def fake_urlopen(req, timeout=None):
+            if req.full_url == "https://api.github.com/repos/acme/app/pulls/12":
+                return FakeResponse(200, {
+                    "number": 12,
+                    "title": "feat: my pr",
+                    "body": "PR description",
+                    "state": "open",
+                    "draft": False,
+                    "merged": False,
+                    "mergeable": True,
+                    "mergeable_state": "clean",
+                    "html_url": "https://github.com/acme/app/pull/12",
+                    "head": {"ref": "feature/a", "sha": "abc123"},
+                    "base": {"ref": "develop"},
+                    "commits": 3,
+                    "additions": 42,
+                    "deletions": 7,
+                    "changed_files": 4,
+                    "comments": 1,
+                    "review_comments": 2,
+                })
+            if req.full_url.startswith("https://api.github.com/repos/acme/app/pulls/12/reviews"):
+                return FakeResponse(200, [{"user": {"login": "bob"}, "state": "APPROVED"}])
+            if req.full_url.startswith("https://api.github.com/repos/acme/app/commits/abc123/check-runs"):
+                return FakeResponse(200, {
+                    "check_runs": [
+                        {"name": "test (3.12)", "status": "completed", "conclusion": "success", "html_url": "https://github.com/acme/app/runs/1"},
+                        {"name": "lint", "status": "completed", "conclusion": "failure", "html_url": "https://github.com/acme/app/runs/2"},
+                    ]
+                })
+            raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            res = handle_git_pr_detail({"repoPath": str(self.repo), "number": 12, "githubToken": "tok"})
+
+        self.assertTrue(res["success"], res)
+        self.assertEqual(res["changedFiles"], 4)
+        self.assertEqual(res["reviews"], [{"reviewer": "bob", "state": "APPROVED"}])
+        self.assertEqual(res["checks"]["state"], "failure")
+        self.assertEqual(res["checks"]["passed"], 1)
+        self.assertEqual(res["checks"]["failed"], 1)
+
+    def test_pr_checkout_fetches_and_switches_branch(self):
+        # Create branch on remote only
+        git(self.repo, "checkout", "develop")
+        git(self.repo, "checkout", "-b", "feature/remote-pr")
+        commit(self.repo, "r.txt", "feat: from PR")
+        git(self.repo, "push", "origin", "feature/remote-pr")
+        git(self.repo, "checkout", "develop")
+        git(self.repo, "branch", "-D", "feature/remote-pr")
+
+        res = handle_git_pr_checkout({"repoPath": str(self.repo), "headRef": "feature/remote-pr"})
+        self.assertTrue(res["success"], res)
+        cur = git(self.repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.decode("utf-8").strip()
+        self.assertEqual(cur, "feature/remote-pr")
 
 
 if __name__ == "__main__":
