@@ -36,9 +36,9 @@ class TestBisectWizard(unittest.TestCase):
         git(self.repo, "config", "user.email", "test@example.com")
 
         (self.repo / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
-        (self.repo / "val.py").write_text("VALUE = 1\n", encoding="utf-8")
+        (self.repo / "status.txt").write_text("good\n", encoding="utf-8")
         (self.repo / "tests" / "test_val.py").write_text(
-            "import unittest\nimport val\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(val.VALUE, 1)\n",
+            "import unittest\nfrom pathlib import Path\nclass T(unittest.TestCase):\n    def test_ok(self):\n        txt = (Path(__file__).resolve().parent.parent / 'status.txt').read_text(encoding='utf-8').strip()\n        self.assertEqual(txt, 'good')\n",
             encoding="utf-8",
         )
         git(self.repo, "add", ".")
@@ -49,7 +49,7 @@ class TestBisectWizard(unittest.TestCase):
         git(self.repo, "add", ".")
         git(self.repo, "commit", "-m", "c2: still good")
 
-        (self.repo / "val.py").write_text("VALUE = 2\n", encoding="utf-8")
+        (self.repo / "status.txt").write_text("bad\n", encoding="utf-8")
         git(self.repo, "add", ".")
         git(self.repo, "commit", "-m", "c3: breaks test")
         self.c3 = git(self.repo, "rev-parse", "HEAD").stdout.strip()
@@ -74,7 +74,7 @@ class TestBisectWizard(unittest.TestCase):
             if res.get("culprit"):
                 break
             cur = res["currentHead"]["hash"]
-            verdict = "good" if "VALUE = 1" in (self.repo / "val.py").read_text(encoding="utf-8") else "bad"
+            verdict = "good" if "good" in (self.repo / "status.txt").read_text(encoding="utf-8") else "bad"
             res = handle_git_bisect_step({"repoPath": str(self.repo), "verdict": verdict})
             self.assertTrue(res["success"], res)
 
