@@ -425,6 +425,13 @@ def scan_secrets(repo: str = "") -> str:
 
 
 @tool("read")
+def audit_remotes(repo: str = "") -> str:
+    """Audit git user.name/email, origin SSH/HTTPS protocols, and upstream tracking across workspace repos."""
+    path = str(resolve_repo(repo)) if repo else "all"
+    return _result(_get(router.serve_git_audit_remotes, repoPath=path))
+
+
+@tool("read")
 def changelog_preview(repo: str, from_ref: str = "", to_ref: str = "HEAD", version: str = "") -> str:
     """Changelog Markdown grouped by conventional-commit type for from_ref..to_ref.
     from_ref defaults to the latest tag. version: heading to use (default Unreleased)."""
@@ -505,6 +512,16 @@ def checkout_pr(repo: str, head_ref: str) -> str:
     """Fetch a PR's head branch from origin and check it out locally (requires a clean working tree)."""
     return _result(_post(router.handle_git_pr_checkout, repoPath=str(resolve_repo(repo)),
                          headRef=head_ref, **_token()))
+
+
+@tool("safe")
+def fix_remote_identity(action: Literal["set_identity", "set_upstream", "switch_protocol"],
+                        repo: str = "", user_name: str = "", user_email: str = "",
+                        protocol: str = "") -> str:
+    """Fix identity/remote consistency across `repo` (or all repos when empty)."""
+    path = str(resolve_repo(repo)) if repo else "all"
+    return _result(_post(router.handle_git_audit_fix, repoPath=path, action=action,
+                         userName=user_name, userEmail=user_email, protocol=protocol))
 
 
 @tool("safe", remote=True)

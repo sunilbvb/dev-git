@@ -205,6 +205,11 @@ from devgit.modules.actions_ci import (
 
 from devgit.modules.secret_guard import serve_git_guard_scan
 
+from devgit.modules.identity_audit import (
+    serve_git_audit_remotes,
+    handle_git_audit_fix,
+)
+
 
 def serve_saved_workspaces() -> dict:
     return {"success": True, "workspaces": list_workspaces()}

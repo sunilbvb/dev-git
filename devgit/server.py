@@ -327,6 +327,8 @@ class GitHandler(http.server.SimpleHTTPRequestHandler):
                 _write_json(self, router.serve_git_project_preview(self.path))
             elif self.path.startswith("/api/git/guard/scan"):
                 _write_json(self, router.serve_git_guard_scan(self.path))
+            elif self.path.startswith("/api/git/audit/remotes"):
+                _write_json(self, router.serve_git_audit_remotes(self.path))
             elif self.path.startswith("/api/git/reflog"):
                 _write_json(self, router.serve_git_reflog(self.path))
             elif self.path.startswith("/api/git/rebase/plan"):
@@ -468,6 +470,8 @@ class GitHandler(http.server.SimpleHTTPRequestHandler):
                 _write_json(self, router.handle_git_actions_jobs(payload))
             elif self.path.startswith("/api/git/actions/rerun"):
                 _write_json(self, router.handle_git_actions_rerun(payload))
+            elif self.path.startswith("/api/git/audit/fix"):
+                _write_json(self, router.handle_git_audit_fix(payload))
             elif self.path.startswith("/api/git/changelog/preview"):
                 _write_json(self, router.handle_git_changelog_preview(payload))
             elif self.path.startswith("/api/git/changelog/write"):
