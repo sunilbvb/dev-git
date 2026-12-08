@@ -10,6 +10,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from devgit.core.git import get_workspace_root, set_workspace_root
 from devgit.modules.bisect import (
+    _parse_bisect_output,
     handle_git_bisect_auto,
     handle_git_bisect_start,
     handle_git_bisect_step,
@@ -112,6 +113,12 @@ class TestBisectWizard(unittest.TestCase):
         (self.repo / "dirty.txt").write_text("dirty\n", encoding="utf-8")
         dirty = handle_git_bisect_start({"repoPath": str(self.repo), "goodRef": self.c1})
         self.assertFalse(dirty["success"])
+
+    def test_parses_quoted_and_unquoted_first_bad_commit(self):
+        quoted = _parse_bisect_output(self.repo, f"{self.c3} is the first 'bad' commit\n", "")
+        unquoted = _parse_bisect_output(self.repo, f"{self.c3} is the first bad commit\n", "")
+        self.assertEqual(quoted["culprit"]["hash"], self.c3)
+        self.assertEqual(unquoted["culprit"]["hash"], self.c3)
 
 
 if __name__ == "__main__":
