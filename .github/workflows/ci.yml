@@ -43,4 +43,12 @@ jobs:
         env:
           PYTHONPATH: .:backend
         run: |
-          python -m unittest discover -s tests -p "test_*.py"
+          set +e
+          python -m unittest discover -s tests -p "test_*.py" -v > test_output.log 2>&1
+          rc=$?
+          cat test_output.log
+          if [ "$rc" -ne 0 ]; then
+            python -c 'import pathlib; text=pathlib.Path("test_output.log").read_text(); tail=text[-3500:].replace("\r","").replace("\n"," | "); print("::error::" + tail)'
+          fi
+          rm -f test_output.log
+          exit "$rc"

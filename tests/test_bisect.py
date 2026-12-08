@@ -37,6 +37,7 @@ class TestBisectWizard(unittest.TestCase):
 
         (self.repo / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
         (self.repo / "status.txt").write_text("good\n", encoding="utf-8")
+        (self.repo / "tests" / "__init__.py").write_text("", encoding="utf-8")
         (self.repo / "tests" / "test_val.py").write_text(
             "import unittest\nfrom pathlib import Path\nclass T(unittest.TestCase):\n    def test_ok(self):\n        txt = (Path(__file__).resolve().parent.parent / 'status.txt').read_text(encoding='utf-8').strip()\n        self.assertEqual(txt, 'good')\n",
             encoding="utf-8",
