@@ -409,6 +409,14 @@ def pr_detail(repo: str, number: int) -> str:
                          number=number, **_token()))
 
 
+@tool("read", remote=True)
+def actions_runs(repo: str = "", branch: str = "", status: str = "", limit: int = 15) -> str:
+    """List recent GitHub Actions workflow runs for `repo` or across all GitHub repos when empty."""
+    path = str(resolve_repo(repo)) if repo else "all"
+    return _result(_post(router.handle_git_actions_runs, repoPath=path, branch=branch,
+                         status=status, limit=limit, **_token()))
+
+
 @tool("read")
 def changelog_preview(repo: str, from_ref: str = "", to_ref: str = "HEAD", version: str = "") -> str:
     """Changelog Markdown grouped by conventional-commit type for from_ref..to_ref.
@@ -772,6 +780,13 @@ def create_pr(repo: str, head: str, base: str, title: str, body: str = "", draft
     needs GITHUB_TOKEN in the server environment. Use pr_preview for the title and body."""
     return _result(_post(router.handle_git_pr_create, repoPath=str(resolve_repo(repo)), head=head, base=base,
                          title=title, body=body, draft=draft, push=push, **_token()))
+
+
+@tool("full", remote=True)
+def rerun_workflow(repo: str, run_id: int, failed_only: bool = True) -> str:
+    """Re-run a GitHub Actions workflow run (or failed jobs only). Needs GITHUB_TOKEN in the server environment."""
+    return _result(_post(router.handle_git_actions_rerun, repoPath=str(resolve_repo(repo)),
+                         runId=run_id, failedOnly=failed_only, **_token()))
 
 
 @tool("full", remote=True)

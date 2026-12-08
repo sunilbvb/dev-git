@@ -197,6 +197,12 @@ from devgit.modules.project_init import (
     handle_git_project_create,
 )
 
+from devgit.modules.actions_ci import (
+    handle_git_actions_runs,
+    handle_git_actions_jobs,
+    handle_git_actions_rerun,
+)
+
 
 def serve_saved_workspaces() -> dict:
     return {"success": True, "workspaces": list_workspaces()}
