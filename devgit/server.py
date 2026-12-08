@@ -329,6 +329,8 @@ class GitHandler(http.server.SimpleHTTPRequestHandler):
                 _write_json(self, router.serve_git_guard_scan(self.path))
             elif self.path.startswith("/api/git/audit/remotes"):
                 _write_json(self, router.serve_git_audit_remotes(self.path))
+            elif self.path.startswith("/api/git/bisect/status"):
+                _write_json(self, router.serve_git_bisect_status(self.path))
             elif self.path.startswith("/api/git/reflog"):
                 _write_json(self, router.serve_git_reflog(self.path))
             elif self.path.startswith("/api/git/rebase/plan"):
@@ -472,6 +474,12 @@ class GitHandler(http.server.SimpleHTTPRequestHandler):
                 _write_json(self, router.handle_git_actions_rerun(payload))
             elif self.path.startswith("/api/git/audit/fix"):
                 _write_json(self, router.handle_git_audit_fix(payload))
+            elif self.path.startswith("/api/git/bisect/start"):
+                _write_json(self, router.handle_git_bisect_start(payload))
+            elif self.path.startswith("/api/git/bisect/step"):
+                _write_json(self, router.handle_git_bisect_step(payload))
+            elif self.path.startswith("/api/git/bisect/auto"):
+                _write_json(self, router.handle_git_bisect_auto(payload))
             elif self.path.startswith("/api/git/changelog/preview"):
                 _write_json(self, router.handle_git_changelog_preview(payload))
             elif self.path.startswith("/api/git/changelog/write"):

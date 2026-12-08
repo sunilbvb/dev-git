@@ -432,6 +432,12 @@ def audit_remotes(repo: str = "") -> str:
 
 
 @tool("read")
+def bisect_status(repo: str) -> str:
+    """Return active git bisect status, current HEAD, bisect log, and allowlisted checks for `repo`."""
+    return _result(_get(router.serve_git_bisect_status, repoPath=str(resolve_repo(repo))))
+
+
+@tool("read")
 def changelog_preview(repo: str, from_ref: str = "", to_ref: str = "HEAD", version: str = "") -> str:
     """Changelog Markdown grouped by conventional-commit type for from_ref..to_ref.
     from_ref defaults to the latest tag. version: heading to use (default Unreleased)."""
@@ -522,6 +528,16 @@ def fix_remote_identity(action: Literal["set_identity", "set_upstream", "switch_
     path = str(resolve_repo(repo)) if repo else "all"
     return _result(_post(router.handle_git_audit_fix, repoPath=path, action=action,
                          userName=user_name, userEmail=user_email, protocol=protocol))
+
+
+@tool("safe")
+def bisect_action(repo: str, action: Literal["start", "good", "bad", "skip", "reset"],
+                  good_ref: str = "", bad_ref: str = "HEAD") -> str:
+    """Start or step through a git bisect session in `repo` (requires a clean working tree to start)."""
+    path = str(resolve_repo(repo))
+    if action == "start":
+        return _result(_post(router.handle_git_bisect_start, repoPath=path, goodRef=good_ref, badRef=bad_ref))
+    return _result(_post(router.handle_git_bisect_step, repoPath=path, verdict=action))
 
 
 @tool("safe", remote=True)

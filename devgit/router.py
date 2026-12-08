@@ -210,6 +210,13 @@ from devgit.modules.identity_audit import (
     handle_git_audit_fix,
 )
 
+from devgit.modules.bisect import (
+    serve_git_bisect_status,
+    handle_git_bisect_start,
+    handle_git_bisect_step,
+    handle_git_bisect_auto,
+)
+
 
 def serve_saved_workspaces() -> dict:
     return {"success": True, "workspaces": list_workspaces()}
