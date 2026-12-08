@@ -79,7 +79,7 @@ class TestBisectWizard(unittest.TestCase):
             res = handle_git_bisect_step({"repoPath": str(self.repo), "verdict": verdict})
             self.assertTrue(res["success"], res)
 
-        self.assertIsNotNone(res.get("culprit"))
+        self.assertIsNotNone(res.get("culprit"), res)
         self.assertTrue(self.c3.startswith(res["culprit"]["hash"]))
 
         rst = handle_git_bisect_step({"repoPath": str(self.repo), "verdict": "reset"})
@@ -96,7 +96,7 @@ class TestBisectWizard(unittest.TestCase):
             "checkLabel": label,
         })
         self.assertTrue(res["success"], res)
-        self.assertIsNotNone(res.get("culprit"))
+        self.assertIsNotNone(res.get("culprit"), res)
         self.assertTrue(self.c3.startswith(res["culprit"]["hash"]))
         self.assertFalse(serve_git_bisect_status(f"/api/git/bisect/status?repoPath={self.repo}")["inProgress"])
 

@@ -8,7 +8,7 @@ from devgit.core.git import discover_git_repos, get_workspace_root, run_git, val
 from devgit.modules.checks import detect_repo_checks
 
 _VERDICTS = {"good", "bad", "skip", "reset"}
-_CULPRIT_RE = re.compile(r"^([0-9a-f]{7,40}) is the first bad commit", re.MULTILINE)
+_CULPRIT_RE = re.compile(r"\b([0-9a-f]{7,40}) is the first bad commit\b")
 
 
 def _resolve_repo(repo_path: str) -> Tuple[Optional[Path], Optional[Dict[str, Any]]]:
