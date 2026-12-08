@@ -203,6 +203,8 @@ from devgit.modules.actions_ci import (
     handle_git_actions_rerun,
 )
 
+from devgit.modules.secret_guard import serve_git_guard_scan
+
 
 def serve_saved_workspaces() -> dict:
     return {"success": True, "workspaces": list_workspaces()}

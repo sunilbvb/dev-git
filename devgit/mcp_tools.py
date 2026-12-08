@@ -418,6 +418,13 @@ def actions_runs(repo: str = "", branch: str = "", status: str = "", limit: int 
 
 
 @tool("read")
+def scan_secrets(repo: str = "") -> str:
+    """Scan staged, working-tree, and unpushed changes for accidental secrets, .env files, and large files."""
+    path = str(resolve_repo(repo)) if repo else "all"
+    return _result(_get(router.serve_git_guard_scan, repoPath=path))
+
+
+@tool("read")
 def changelog_preview(repo: str, from_ref: str = "", to_ref: str = "HEAD", version: str = "") -> str:
     """Changelog Markdown grouped by conventional-commit type for from_ref..to_ref.
     from_ref defaults to the latest tag. version: heading to use (default Unreleased)."""
